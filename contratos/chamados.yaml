@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Chamados e Relatórios — Grupo 3
-  version: 0.2.0
+  version: 0.3.0
   summary: Help desk com SLA e motor de relatórios da plataforma.
   description: |
     Endpoints do módulo `chamados`. Abertura e ciclo de vida de chamados técnicos (internos e de cliente),
@@ -1533,6 +1533,142 @@ paths:
         '401': { $ref: '#/components/responses/NaoAutenticado' }
         '403': { $ref: '#/components/responses/SemPermissao' }
 
+  /api/chamados/relatorios/construtor/fontes:
+    get:
+      tags: [relatorios]
+      operationId: listarFontesDoConstrutor
+      summary: Fontes de dados do construtor de relatórios
+      description: |
+        Exige `chamados.relatorio.ver`. Cada fonte traz os campos (colunas possíveis), as datas que definem o
+        período, as medidas do resumo agrupado e duas situações: `disponivel` (o módulo dono publicou a *view*
+        e concedeu o `SELECT` — Contrato §9.8) e `permitido` (o usuário tem a permissão do módulo dono).
+
+        | Fonte | Módulo | Lê | Permissão exigida |
+        |---|---|---|---|
+        | `chamados` | chamados | tabela própria | `chamados.relatorio.ver` |
+        | `cobrancas` | financeiro | `financeiro.vw_pub_cobrancas` | `financeiro.contareceber.ver` |
+        | `oportunidades` | crm | `crm.vw_pub_oportunidades` | `crm.oportunidade.ver_todas` |
+        | `contratos` | contratos | `contratos.vw_pub_contratos` | `contratos.contrato.ver` |
+        | `catalogo` | produtos | `produtos.vw_pub_itens` | `produtos.item.ver` |
+      responses:
+        '200':
+          description: Fontes, na ordem dos módulos
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/FonteDoConstrutor' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '403': { $ref: '#/components/responses/SemPermissao' }
+
+  /api/chamados/relatorios/construtor/fontes/{fonte}/valores/{campo}:
+    parameters:
+      - $ref: '#/components/parameters/FonteDoConstrutor'
+      - name: campo
+        in: path
+        required: true
+        description: Chave de um campo com `filtravel = true`
+        schema: { type: string }
+    get:
+      tags: [relatorios]
+      operationId: listarValoresDoFiltro
+      summary: Valores possíveis de um filtro
+      description: |
+        Exige `chamados.relatorio.ver` e a permissão da fonte. Campo com códigos fixos (status, prioridade…)
+        devolve os códigos com o texto em pt-BR; os demais devolvem os valores distintos do tenant (até 200).
+        Empresa vem com a razão social de `crm.vw_pub_empresas` no `rotulo`. O `valor` é o que vai no filtro.
+      responses:
+        '200':
+          description: Valores
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ValorDeFiltro' }
+        '400': { $ref: '#/components/responses/DadosInvalidos' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '403': { $ref: '#/components/responses/SemPermissao' }
+        '422': { $ref: '#/components/responses/RelatorioIndisponivel' }
+
+  /api/chamados/relatorios/construtor/consultar:
+    post:
+      tags: [relatorios]
+      operationId: consultarConstrutor
+      summary: Prévia do relatório montado
+      description: |
+        Exige `chamados.relatorio.ver` e a permissão da fonte (403). É POST porque a consulta tem listas de
+        colunas e filtros; ela só lê. O pedido traz só **chaves**: coluna, medida, campo de filtro ou de
+        ordenação que a fonte não tem responde 400 no campo correspondente. Lê só registros do tenant do token.
+
+        Lista detalhada: uma linha por registro, até `limite` (padrão 25). Resumo agrupado: um grupo por linha
+        (até `limite`) e `totais` com as medidas sobre todos os registros. Fonte com `usaPeriodo = true` exige
+        `de` e `ate` (até 366 dias); `campoData` escolhe qual data conta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsultaDoConstrutor' }
+      responses:
+        '200':
+          description: Prévia
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/ResultadoDoConstrutor' }
+        '400': { $ref: '#/components/responses/DadosInvalidos' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '403': { $ref: '#/components/responses/SemPermissao' }
+        '422': { $ref: '#/components/responses/RelatorioIndisponivel' }
+
+  /api/chamados/relatorios/construtor/exportar:
+    post:
+      tags: [relatorios]
+      operationId: exportarConstrutor
+      summary: Gerar o arquivo do relatório montado
+      description: |
+        Exige `chamados.relatorio.exportar` e a permissão da fonte. Mesmo corpo de `consultarConstrutor`
+        (o `limite` é ignorado: o arquivo sai com até 5.000 linhas). Exceção do envelope prevista no §8.2:
+        o sucesso é o próprio arquivo (`relatorio-<fonte>-<de>-a-<ate>.<ext>`, ou com a data de hoje numa
+        fonte sem período); os erros continuam no envelope. Datas em America/Sao_Paulo; usuário sai como UUID.
+      parameters:
+        - name: formato
+          in: query
+          required: true
+          schema: { type: string, enum: [pdf, xlsx, csv] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsultaDoConstrutor' }
+      responses:
+        '200':
+          description: O arquivo, fora do envelope
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/DadosInvalidos' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '403': { $ref: '#/components/responses/SemPermissao' }
+        '422': { $ref: '#/components/responses/RelatorioIndisponivel' }
+
   /api/chamados/health:
     get:
       tags: [saude]
@@ -1600,6 +1736,12 @@ components:
       required: true
       description: Fim do período, inclusive
       schema: { type: string, format: date, example: '2026-09-30' }
+    FonteDoConstrutor:
+      name: fonte
+      in: path
+      required: true
+      description: Chave da fonte de dados (ver listarFontesDoConstrutor)
+      schema: { type: string, enum: [chamados, cobrancas, oportunidades, contratos, catalogo] }
     RelatorioEmpresaId:
       name: empresaId
       in: query
@@ -1654,6 +1796,18 @@ components:
             message: Não é possível fechar um chamado que ainda não foi resolvido.
             errors:
               - { campo: status, codigo: TRANSICAO_INVALIDA, detalhe: 'De resolvido só se vai para fechado ou reaberto.' }
+
+    RelatorioIndisponivel:
+      description: O módulo dono ainda não publicou a view da fonte ou não concedeu o SELECT
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Envelope' }
+          example:
+            success: false
+            data: null
+            message: O módulo financeiro ainda não publicou estes dados para relatórios.
+            errors:
+              - { campo: fonte, codigo: RELATORIO_INDISPONIVEL, detalhe: O módulo financeiro ainda não publicou estes dados para relatórios. }
 
   schemas:
     Envelope:
@@ -2158,6 +2312,126 @@ components:
         titulo: { type: string, example: '#1042 — Servidor de arquivos inacessível' }
         subtitulo: { type: string, example: 'Em atendimento · Centinela Soluções' }
         rota: { type: string, example: /chamados/5c2d9e1a-0f3b-4b7e-9a6d-1e2f3a4b5c6d }
+
+    TipoDeCampo:
+      type: string
+      description: |
+        Como o valor chega e como mostrar: `data` (AAAA-MM-DD), `data_hora` (ISO em UTC), `minutos`, `dinheiro`,
+        `percentual`, `numero`, `sla` (true = dentro, false = fora, null = ainda não se aplica), `usuario`
+        (UUID do identity), `empresa` (já trocada pela razão social) e `texto` (códigos já traduzidos).
+      enum: [texto, numero, data, data_hora, minutos, dinheiro, percentual, sla, usuario, empresa]
+
+    FonteDoConstrutor:
+      type: object
+      required: [chave, modulo, titulo, unidade, usaPeriodo, disponivel, permitido, campos, essenciais, datas, medidas]
+      properties:
+        chave: { type: string, example: chamados }
+        modulo: { type: string, enum: [chamados, financeiro, produtos, crm, contratos, marketing, landing] }
+        titulo: { type: string, example: Chamados }
+        unidade: { type: string, description: Plural do registro, example: chamados }
+        usaPeriodo: { type: boolean, description: 'false = retrato do momento; de e ate não se aplicam' }
+        disponivel: { type: boolean, description: O módulo dono publicou a view e concedeu o SELECT }
+        permitido: { type: boolean, description: O usuário tem a permissão do módulo dono }
+        campos:
+          type: array
+          items:
+            type: object
+            required: [chave, titulo, grupo, tipo, filtravel, agrupavel]
+            properties:
+              chave: { type: string, example: status }
+              titulo: { type: string, example: Status }
+              grupo: { type: string, example: Identificação }
+              tipo: { $ref: '#/components/schemas/TipoDeCampo' }
+              filtravel: { type: boolean }
+              agrupavel: { type: boolean }
+        essenciais:
+          type: array
+          description: Colunas sugeridas para começar
+          items: { type: string }
+        datas:
+          type: array
+          description: Campos de data que podem definir o período; vazio = retrato
+          items: { type: string }
+        medidas:
+          type: array
+          items:
+            type: object
+            required: [chave, titulo, tipo]
+            properties:
+              chave: { type: string, example: slaSolucao }
+              titulo: { type: string, example: '% no SLA de solução' }
+              tipo: { $ref: '#/components/schemas/TipoDeCampo' }
+
+    ValorDeFiltro:
+      type: object
+      required: [valor, rotulo]
+      properties:
+        valor: { type: string, description: O que vai no filtro (código bruto), example: em_atendimento }
+        rotulo: { type: string, description: O que aparece na tela, example: Em atendimento }
+
+    ConsultaDoConstrutor:
+      type: object
+      required: [fonte, formato]
+      properties:
+        fonte: { type: string, example: chamados }
+        formato: { type: string, enum: [lista, agrupado] }
+        colunas:
+          type: [array, 'null']
+          description: Obrigatório na lista; chaves de campo, na ordem do relatório
+          items: { type: string }
+          example: [numero, assunto, status, tecnico, abertoEm]
+        agruparPor: { type: [string, 'null'], description: Obrigatório no agrupado; campo com agrupavel = true, example: tecnico }
+        medidas:
+          type: [array, 'null']
+          description: Obrigatório no agrupado
+          items: { type: string }
+          example: [quantidade, slaSolucao]
+        campoData: { type: [string, 'null'], description: 'Uma das datas da fonte; sem ele, a primeira', example: abertoEm }
+        de: { type: [string, 'null'], format: date }
+        ate: { type: [string, 'null'], format: date }
+        filtros:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [campo, valores]
+            properties:
+              campo: { type: string, description: Campo com filtravel = true, example: status }
+              valores:
+                type: array
+                minItems: 1
+                description: O registro entra se o campo for um destes códigos
+                items: { type: string }
+                example: [novo, em_atendimento]
+        ordenarPor: { type: [string, 'null'], description: 'Lista: chave de campo. Agrupado: grupo ou chave de medida' }
+        direcao: { type: [string, 'null'], enum: [asc, desc, null] }
+        limite: { type: [integer, 'null'], minimum: 1, maximum: 100, description: Linhas da prévia (padrão 25) }
+
+    ResultadoDoConstrutor:
+      type: object
+      required: [titulo, colunas, linhas, totalRegistros, truncado]
+      properties:
+        titulo: { type: string, example: Chamados por técnico }
+        colunas:
+          type: array
+          items:
+            type: object
+            required: [chave, titulo, tipo]
+            properties:
+              chave: { type: string }
+              titulo: { type: string }
+              tipo: { $ref: '#/components/schemas/TipoDeCampo' }
+        linhas:
+          type: array
+          description: Um valor por coluna, na ordem de `colunas`
+          items:
+            type: array
+            items: { type: [string, number, boolean, 'null'] }
+        totais:
+          type: [array, 'null']
+          description: Só no agrupado — as medidas sobre todos os registros, sem a coluna do grupo
+          items: { type: [string, number, boolean, 'null'] }
+        totalRegistros: { type: integer, description: Registros que entram no relatório (antes do limite) }
+        truncado: { type: boolean, description: A prévia da lista mostra menos linhas que o arquivo vai ter }
 
     LinhaRelatorio:
       type: object
