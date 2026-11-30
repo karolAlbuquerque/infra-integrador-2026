@@ -269,6 +269,11 @@ services:
       PROVEDOR_WEBHOOK_SEGREDO: ${FINANCEIRO_WEBHOOK_SEGREDO}  # assinatura do webhook do provedor simulado
       FINANCEIRO_CHAVE_CRIPTOGRAFIA: ${FINANCEIRO_CHAVE_CRIPTOGRAFIA}  # segredos no banco, AES-256-GCM (obrigatória)
       PORTAL_URL_BASE: ${PLATAFORMA_URL:-http://localhost:8080}/modulos/financeiro/portal  # link do portal do cliente (§46)
+      # Provedor de pagamento (§28): "simulado" (padrão) ou "asaas". Com asaas, chave e token são obrigatórios.
+      PROVEDOR_PAGAMENTO: ${FINANCEIRO_PROVEDOR_PAGAMENTO:-simulado}
+      ASAAS_URL: ${FINANCEIRO_ASAAS_URL:-https://api-sandbox.asaas.com/v3}
+      ASAAS_CHAVE_API: ${FINANCEIRO_ASAAS_CHAVE_API:-}
+      ASAAS_TOKEN_WEBHOOK: ${FINANCEIRO_ASAAS_TOKEN_WEBHOOK:-}
 
   financeiro-front:
     <<: *servico
