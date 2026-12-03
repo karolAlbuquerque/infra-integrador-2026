@@ -1,12 +1,13 @@
 openapi: 3.1.0
 info:
   title: CRM
-  version: 0.5.1
+  version: 0.6.0
   summary: Contrato do módulo CRM — dono de empresas, contatos e unidades para todo o sistema.
   description: |
     Cobre os endpoints de Empresas e Contatos fechados no Contrato de Integração §10, já
     ajustados após a revisão da issue #3; a partir da 0.3.0, Funil e Oportunidades; a partir
-    da 0.4.0, Atividades, Tarefas, Reuniões e Objeções; a partir da 0.5.0, Prospecção.
+    da 0.4.0, Atividades, Tarefas, Reuniões e Objeções; a partir da 0.5.0, Prospecção; a partir
+    da 0.6.0, consulta de CNPJ na Receita para pré-preencher o cadastro de empresa.
     Os eventos publicados estão em crm.asyncapi.yaml.
     Propostas não faz parte deste contrato — é escopo do Grupo 5 (Contratos e Documentos).
   license:
@@ -308,6 +309,58 @@ paths:
         '401': { $ref: '#/components/responses/NaoAutenticado' }
         '403': { $ref: '#/components/responses/SemPermissao' }
         '404': { $ref: '#/components/responses/NaoEncontrado' }
+
+  /api/crm/cnpj/{cnpj}:
+    get:
+      tags: [empresas]
+      operationId: consultarCnpj
+      summary: Dados da Receita Federal para pré-preencher a tela Nova Empresa
+      description: |
+        Exige `crm.empresa.criar`. Consulta o CNPJ na Receita (via BrasilAPI, tempo limite de
+        3 segundos) e devolve os dados já no formato do cadastro; nada é gravado. O usuário pode
+        alterar os valores antes de salvar. `porte` vem como `Pequeno` para microempresa e EPP e
+        nulo quando a Receita não permite saber; campos sem dado na Receita vêm nulos. Se a
+        Receita estiver fora do ar ou lenta, responde 503 e o cadastro manual segue normalmente.
+      parameters:
+        - name: cnpj
+          in: path
+          required: true
+          description: 14 dígitos; a máscara é ignorada.
+          schema: { type: string, example: '28954678000122' }
+      responses:
+        '200':
+          description: Dados encontrados na Receita
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/DadosCnpj' }
+        '400':
+          description: CNPJ sem 14 dígitos ou com dígito verificador inválido
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+              example:
+                success: false
+                data: null
+                message: O CNPJ deve ter 14 dígitos válidos.
+                errors:
+                  - { campo: cnpj, codigo: CAMPO_INVALIDO, detalhe: O CNPJ deve ter 14 dígitos válidos. }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '403': { $ref: '#/components/responses/SemPermissao' }
+        '404':
+          description: CNPJ não encontrado na Receita Federal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+        '503':
+          description: Consulta à Receita indisponível; o usuário preenche manualmente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+              example: { success: false, data: null, message: 'Consulta à Receita indisponível, preencha manualmente.', errors: [] }
 
   /api/crm/contatos:
     post:
@@ -1775,6 +1828,16 @@ components:
         razaoSocial: { type: string }
         cnpj: { type: [string, 'null'] }
         cidade: { type: [string, 'null'] }
+
+    DadosCnpj:
+      type: object
+      required: [razaoSocial, nomeFantasia, cidade, estado, porte]
+      properties:
+        razaoSocial: { type: [string, 'null'], example: CONSTRUTORA HORIZONTE LTDA }
+        nomeFantasia: { type: [string, 'null'], example: HORIZONTE }
+        cidade: { type: [string, 'null'], example: Aparecida de Goiania }
+        estado: { type: [string, 'null'], description: Sigla da UF, example: GO }
+        porte: { type: [string, 'null'], enum: [Pequeno, null], example: Pequeno }
 
     Unidade:
       type: object
